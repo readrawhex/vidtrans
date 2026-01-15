@@ -1,4 +1,4 @@
-# vidviz
+# vidtrans
 
 *concat subclipped video at audio transients*
 

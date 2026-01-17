@@ -12,7 +12,7 @@ import progressbar
 import random
 from pathlib import Path
 from pydub import AudioSegment
-from moviepy import AudioFileClip, VideoFileClip, concatenate_videoclips
+from moviepy import AudioFileClip, VideoFileClip, concatenate_videoclips, vfx
 
 
 def get_transients(audio: AudioSegment, threshold: float, cooldown: int = 10, max_deriv: float = 0.1) -> list:
@@ -45,6 +45,24 @@ def get_transients(audio: AudioSegment, threshold: float, cooldown: int = 10, ma
     return transients
 
 
+def slowdown(subclip: VideoFileClip) -> VideoFileClip:
+    """
+    Slowdown clip and return it as new VideoFileClip of
+    the same length.
+    """
+    return subclip.with_effects([vfx.AccelDecel(abruptness=2, soonness=0.5)])
+
+
+def speedup(subclip: VideoFileClip) -> VideoFileClip:
+    """
+    Speedup clip and return it as a new VideoFileClip of
+    the same length.
+
+    TOTEST
+    """
+    return subclip.with_effects([vfx.AccelDecel(abruptness=-0.5, soonness=5)])
+
+
 def check_path(path: str) -> bool:
     """
     Check that the path exists and is a valid file.
@@ -64,14 +82,14 @@ def main():
         "--threshold",
         type=float,
         default=2.0,
-        help="set threshold for transient detection",
+        help="set RMS ratio threshold for transient detection [def=2.0]",
     )
     parser.add_argument(
         "-c",
         "--cooldown",
         type=int,
         default=50,
-        help="set cooldown for transient detection (ms)",
+        help="set cooldown between transient detection (ms) [def=50]",
     )
     parser.add_argument(
         "-a",
@@ -84,14 +102,29 @@ def main():
         "-r",
         "--randomize",
         action="store_true",
-        help="randomize next video to take slice from",
+        help="randomize next selected video to subclip at transient",
     )
     parser.add_argument(
         "-d",
         "--max-deriv",
         type=float,
         default=0.5,
-        help="max volume derivative (for fine, fine tuning)"
+        help="max volume derivative (for fine, fine tuning) [def=0.5]"
+    )
+    parser.add_argument(
+        "--slowdown",
+        action="store_true",
+        help="apply slow down effect to subclips",
+    )
+    parser.add_argument(
+        "--speedup",
+        action="store_true",
+        help="apply speed up effect to subclips",
+    )
+    parser.add_argument(
+        "--linear-subclips",
+        action="store_true",
+        help="do not randomize next subclip location from same video",
     )
     parser.add_argument("video_files", nargs="+", help="audio files to slice")
     argcomplete.autocomplete(parser)
@@ -110,26 +143,46 @@ def main():
         audio_transients = [x / 1000.0 for x in get_transients(audio, args.threshold, cooldown=args.cooldown, max_deriv=args.max_deriv)]
         print(f"total len: {len(audio) / 1000.0}s\ttransients: {len(audio_transients)}")
 
-        # videos is a tuple of (VideoFileClip, last_location)
+        # videos is a tuple of (VideoFileClip, last_location, duration)
         print("[-] resizing / clipping videos...")
         videos = [(VideoFileClip(args.video_files[0], audio=False), 0.0)]
         dims = (videos[0][0].w, videos[0][0].h)
         videos += [
             (VideoFileClip(x, audio=False).resized(dims), 0.0)
-            for x in args.video_files
+            for x in args.video_files[1:]
         ]
+        videos = [(v[0], v[1], v[0].duration) for v in videos]
 
         clips = []
         i = 0
         last_t = 0
         bar = progressbar.ProgressBar(max_value=len(audio_transients)).start()
+        i_choices = range(0, len(videos))
         for j, t in enumerate(audio_transients):
             diff = t - last_t
             last_t = t
-            clips.append(videos[i][0].subclipped(videos[i][1], videos[i][1] + diff))
-            videos[i] = (videos[i][0], videos[i][1] + diff)
+
+            # make sure to not clip past duration of vid
+            if videos[i][1] + diff <= videos[i][2]:
+                subclip = videos[i][0].subclipped(videos[i][1], videos[i][1] + diff)
+            else:
+                subclip = videos[i][0].subclipped(videos[i][2] - diff, videos[i][2])
+
+            # select next subclip location
+            if not args.linear_subclips:
+                videos[i] = (videos[i][0], random.random() * videos[i][2], videos[i][2])
+            else:
+                videos[i] = (videos[i][0], videos[i][1] + diff, videos[i][2])
+
+            # process video effects
+            if args.slowdown:
+                subclip = slowdown(subclip)
+            if args.speedup:
+                subclip = speedup(subclip)
+
+            clips.append(subclip)
             if args.randomize:
-                i = random.choices([x for x in list(range(0,len(videos))) if x != i], k=1)[0]
+                i = random.choices(i_choices, k=1)[0]
             else:
                 i = (i + 1) % len(videos)
             bar.update(j)

@@ -10,28 +10,31 @@ import sys
 import numpy as np
 import progressbar
 import random
+import math
 from pathlib import Path
 from pydub import AudioSegment
 from moviepy import AudioFileClip, VideoFileClip, concatenate_videoclips, vfx
 
 
-def get_transients(audio: AudioSegment, threshold: float, cooldown: int = 10, max_deriv: float = 0.1) -> list:
+def get_transients(audio: AudioSegment, threshold: float, cooldown: int = 10, min_db: float = -20.0) -> list:
     """
     Returns a list of transient index locations in AudioSegment `clip`.
     """
+    a = 0.95
+    max_deriv = 0.1
+    ref = max(frame.rms for frame in audio)
+
     transients = []
     baseline = audio[0].rms
-    a = 0.93
-    max_deriv = 0.1
     cool = 0
-
     bar = progressbar.ProgressBar(max_value=len(audio)).start()
     for i in range(1, len(audio)):
         baseline = a * baseline + (1 - a) * audio[i].rms
         ratio = audio[i].rms / (baseline + 1e-9)
         deriv = audio[i].rms - audio[i - 1].rms
+        rms_db = 20 * math.log10((audio[i].rms / ref) + 1e-12)
         if cool == 0:
-            if ratio > threshold and deriv > max_deriv:
+            if ratio > threshold and deriv > max_deriv and rms_db >= min_db:
                 transients.append(i)
                 cool = cooldown
         else:
@@ -50,17 +53,15 @@ def slowdown(subclip: VideoFileClip) -> VideoFileClip:
     Slowdown clip and return it as new VideoFileClip of
     the same length.
     """
-    return subclip.with_effects([vfx.AccelDecel(abruptness=2, soonness=0.5)])
+    return subclip.with_effects([vfx.AccelDecel(abruptness=2, soonness=0.8)])
 
 
 def speedup(subclip: VideoFileClip) -> VideoFileClip:
     """
     Speedup clip and return it as a new VideoFileClip of
     the same length.
-
-    TOTEST
     """
-    return subclip.with_effects([vfx.AccelDecel(abruptness=-0.5, soonness=5)])
+    return subclip.with_effects([vfx.AccelDecel(abruptness=-0.6, soonness=3)])
 
 
 def check_path(path: str) -> bool:
@@ -78,6 +79,12 @@ def check_path(path: str) -> bool:
 def main():
     parser = argparse.ArgumentParser(description="concat video at audio transients")
     parser.add_argument(
+        "-a",
+        "--audio",
+        type=str,
+        help="[REQUIRED] audio file to overlay / use in transient detection",
+    )
+    parser.add_argument(
         "-t",
         "--threshold",
         type=float,
@@ -92,10 +99,11 @@ def main():
         help="set cooldown between transient detection (ms) [def=50]",
     )
     parser.add_argument(
-        "-a",
-        "--audio",
-        type=str,
-        help="audio file to overlay / use in transient detection",
+        "-d",
+        "--db",
+        type=float,
+        default=14.0,
+        help="minimum NEGATIVE db for transient [def=14.0]",
     )
     parser.add_argument("-o", "--output", type=str, help="name of output video file")
     parser.add_argument(
@@ -103,13 +111,6 @@ def main():
         "--randomize",
         action="store_true",
         help="randomize next selected video to subclip at transient",
-    )
-    parser.add_argument(
-        "-d",
-        "--max-deriv",
-        type=float,
-        default=0.5,
-        help="max volume derivative (for fine, fine tuning) [def=0.5]"
     )
     parser.add_argument(
         "--slowdown",
@@ -140,7 +141,7 @@ def main():
 
         print("[-] getting transients...")
         audio = AudioSegment.from_file(args.audio, args.audio.split(".")[-1])
-        audio_transients = [x / 1000.0 for x in get_transients(audio, args.threshold, cooldown=args.cooldown, max_deriv=args.max_deriv)]
+        audio_transients = [x / 1000.0 for x in get_transients(audio, args.threshold, cooldown=args.cooldown, min_db=-args.db)]
         print(f"total len: {len(audio) / 1000.0}s\ttransients: {len(audio_transients)}")
 
         # videos is a tuple of (VideoFileClip, last_location, duration)

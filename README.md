@@ -12,8 +12,10 @@ right now I'm not too worried about it.
 ## usage
 
 ```bash
-$ python3 vidtrans.py --help
-usage: vidtrans.py [-h] [-t THRESHOLD] [-c COOLDOWN] [-a AUDIO] [-o OUTPUT] [-r] [-d MAX_DERIV] video_files [video_files ...]
+usage: vidtrans.py [-h] [-a AUDIO] [-t THRESHOLD] [-c COOLDOWN] [-d DB]
+                   [-o OUTPUT] [-r] [--slowdown] [--speedup]
+                   [--linear-subclips]
+                   video_files [video_files ...]
 
 concat video at audio transients
 
@@ -22,15 +24,19 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  -t THRESHOLD, --threshold THRESHOLD
-                        set threshold for transient detection
-  -c COOLDOWN, --cooldown COOLDOWN
-                        set cooldown for transient detection (ms)
   -a AUDIO, --audio AUDIO
-                        audio file to overlay / use in transient detection
+                        [REQUIRED] audio file to overlay / use in transient
+                        detection
+  -t THRESHOLD, --threshold THRESHOLD
+                        set RMS ratio threshold for transient detection
+                        [def=2.0]
+  -c COOLDOWN, --cooldown COOLDOWN
+                        set cooldown between transient detection (ms) [def=50]
+  -d DB, --db DB        minimum NEGATIVE db for transient [def=14.0]
   -o OUTPUT, --output OUTPUT
                         name of output video file
-  -r, --randomize       randomize next video to take slice from
-  -d MAX_DERIV, --max-deriv MAX_DERIV
-                        max volume derivative (for fine, fine tuning)
+  -r, --randomize       randomize next selected video to subclip at transient
+  --slowdown            apply slow down effect to subclips
+  --speedup             apply speed up effect to subclips
+  --linear-subclips     do not randomize next subclip location from same video
 ```
